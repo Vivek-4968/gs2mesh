@@ -24,12 +24,6 @@ class TSDF:
     def __init__(self, renderer, stereo, args, out_name):
         """
         Initialize the TSDF fusion algorithm.
-
-        Parameters:
-        renderer (Renderer): Renderer class object.
-        stereo (Stereo): Stereo class object.
-        args (ArgParser): Program arguments.
-        out_name (str): Output name for saving the mesh.
         """
         self.model_name = stereo.model_name
         self.renderer = renderer
@@ -39,12 +33,6 @@ class TSDF:
     def run(self, visualize=False):
         """
         Run the TSDF fusion algorithm.
-
-        Parameters:
-        visualize (bool): Flag to visualize the RGB and depth images for debugging.
-
-        Returns:
-        None
         """
         valid = self.args.TSDF_valid if  self.args.TSDF_valid is not None else list(range(len(self.renderer)))
         skip =  self.args.TSDF_skip if  self.args.TSDF_skip is not None else []
@@ -62,9 +50,24 @@ class TSDF:
                 continue
             if skip is not None and camera_number in skip:
                 continue
+            
             output_dir = self.renderer.render_folder_name(camera_number)
+            
+            # === SAFETY CHECK: SKIP IF MASK IS MISSING ===
+            # This prevents crashing if the masker didn't run on Frame 0-19
+            if self.args.TSDF_use_mask and not os.path.exists(os.path.join(output_dir, 'left_mask.npy')):
+                continue
+            # =============================================
+
             image = np.array(Image.open(os.path.join(output_dir, 'left.png'))).astype(np.uint8)
             depth = np.load(os.path.join(output_dir, f'out_{self.model_name}', 'depth.npy'))
+            
+            # === RESIZE FIX FOR VERTICAL VIDEOS ===
+            # Solves "operands could not be broadcast together" error
+            if depth.shape[:2] != image.shape[:2]:
+                depth = cv2.resize(depth, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_NEAREST)
+            # ======================================
+
             if  self.args.TSDF_use_mask:
                 object_mask = (np.load(os.path.join(output_dir, 'left_mask.npy')).astype(bool))
                 if  self.args.TSDF_invert_mask:
@@ -89,7 +92,7 @@ class TSDF:
 
             rgb_o3d = o3d.geometry.Image(image)
 
-            depth_trunc = self.renderer.baseline *  self.args.TSDF_max_depth_baselines /  self.args.TSDF_scale
+            depth_trunc = self.renderer.baseline * self.args.TSDF_max_depth_baselines /  self.args.TSDF_scale
             rgbd_image = o3d.geometry.RGBDImage.create_from_color_and_depth(rgb_o3d, depth_o3d, depth_scale= self.args.TSDF_scale, depth_trunc=depth_trunc, convert_rgb_to_intensity=False)
 
             if visualize:
@@ -112,9 +115,6 @@ class TSDF:
     def save_mesh(self):
         """
         Save the original mesh to a file.
-
-        Returns:
-        None
         """
         o3d.io.write_triangle_mesh(os.path.join(self.renderer.output_dir_root, f'{self.out_name}_mesh.ply'), self.mesh)
         print("SAVED MESH")
@@ -122,9 +122,6 @@ class TSDF:
     def clean_mesh(self):
         """
         Clean the mesh by removing small clusters of triangles and save it.
-
-        Returns:
-        None
         """
 
         thres =  self.args.TSDF_cleaning_threshold/ self.args.TSDF_scale
@@ -144,14 +141,6 @@ class TSDF:
     def visualize_mesh(self, subsample=100, GT_path=None, show_clean=True):
         """
         Plot the original/cleaned mesh using plotly.
-
-        Parameters:
-        subsample (int): Subsampling factor to reduce the number of visualized points. Use a larger value if your mesh is large.
-        GT_path (str): Path to the ground truth mesh file, in case one exists and is aligned for comparison.
-        show_clean (bool): Flag to show the cleaned mesh.
-
-        Returns:
-        None
         """
         mesh_to_show = None
         if show_clean:
